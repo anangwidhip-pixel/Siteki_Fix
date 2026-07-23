@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.example.sitekiver01.DataManager
 import com.example.sitekiver01.components.*
 import com.example.sitekiver01.ui.theme.*
 import com.example.sitekiver01.OrbitronFontFamily
@@ -126,10 +127,11 @@ fun StokPartScreen(
         SciFiBackground()
 
         PullToRefreshBox(
-            isRefreshing = isRefreshing,
+            isRefreshing = DataManager.isInitialLoading,
             onRefresh = {
-                isRefreshing = true
-                scope.launch { fetchData() }
+                scope.launch {
+                    DataManager.refreshAll {}
+                }
             },
             modifier = Modifier.fillMaxSize()
         ) {

@@ -39,6 +39,7 @@ import java.net.URL
 import java.util.*
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import com.example.sitekiver01.DataManager
 
 
 // --- 1. MODEL DATA ---
@@ -55,6 +56,7 @@ val ChartYellow = Color(0xFFD97706) // SciFiSaturday Amber
 val ChartTeal = Color(0xFF9D50BB) // SciFiPurple
 val ChartBackgroundDark = Color.Transparent
 val DividerGray = Color.White.copy(alpha = 0.08f)
+
 
 // --- 3. HELPER ---
 fun getNamaBulan(dateString: String): String {
@@ -74,56 +76,22 @@ fun KPIScreen(
     onNavigateToDetailPerawatan: () -> Unit,
     onNavigateToDetailDowntime: () -> Unit
 ) {
-    var sheetRekap by remember { mutableStateOf<List<RekapData>>(emptyList()) }
-    var sheetCombined by remember { mutableStateOf<List<CombinedSheetData>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var isRefreshing by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-
-    val urlPencapaian = "https://script.google.com/macros/s/AKfycbyEO5MruO0r1StkK0iyEoQmfaa3iTZJDCAh4vg9-jdpqItGlt1yuPDe7orWDHwXRyU/exec"
-    val urlCombined = "https://script.google.com/macros/s/AKfycbxWrt_-ItPd_61v0uLh1oLn1g0l3v5ov9ApsQFKoNuq8r7OGQIT8yXyRytgx7RSvbM/exec"
-
-    val fetchData = suspend {
-        try {
-            val resP = withContext(Dispatchers.IO) { URL(urlPencapaian).readText() }
-            sheetRekap = JSONArray(resP).let { arr ->
-                (0 until arr.length()).map { i ->
-                    val obj = arr.getJSONObject(i)
-                    RekapData(obj.getString("bulan"), (obj.optDouble("pencapaian", 0.0) * 100).toFloat(), (obj.optDouble("target", 0.8) * 100).toFloat())
-                }
-            }
-            val resC = withContext(Dispatchers.IO) { URL(urlCombined).readText() }
-            val jsonC = JSONObject(resC)
-            val arrC = jsonC.getJSONArray("rekap")
-            sheetCombined = (0 until arrC.length()).map { i ->
-                val obj = arrC.getJSONObject(i)
-                CombinedSheetData(
-                    obj.getString("bulan"), obj.optDouble("jam", 0.0).toFloat(),
-                    obj.optDouble("target", 500.0).toFloat(), obj.optDouble("order", 0.0).toFloat(),
-                    obj.optDouble("bagus", 0.0).toFloat(), obj.optDouble("cukup", 0.0).toFloat(),
-                    obj.optDouble("tidakBagus", 0.0).toFloat()
-                )
-            }
-        } catch (e: Exception) { e.printStackTrace() }
-        finally { isLoading = false; isRefreshing = false }
-    }
-
-    LaunchedEffect(Unit) { fetchData() }
+    // Ambil data yang sudah diproses oleh DataManager
+    val sheetRekap = DataManager.rekapData
+    val sheetCombined = DataManager.combinedData
+    val isLoading = DataManager.isInitialLoading
 
     Box(modifier = Modifier.fillMaxSize().background(GlassBase)) {
-
-        // PONDASI UTAMA: Menggunakan Animasi Grid Siber Global
         SciFiBackground()
 
         KPIScreenContent(
             sheetRekap = sheetRekap,
             sheetCombined = sheetCombined,
-            isLoading = isLoading,
-            isRefreshing = isRefreshing,
-            onRefresh = { isRefreshing = true; scope.launch { fetchData() } },
+            isLoading = DataManager.isInitialLoading, // Gunakan state global
             onBack = onBack,
             onNavigateToDetailPerawatan = onNavigateToDetailPerawatan,
             onNavigateToDetailDowntime = onNavigateToDetailDowntime
+            // Perhatikan: isRefreshing dan onRefresh sudah tidak perlu dikirim ke sini
         )
     }
 }
@@ -134,14 +102,12 @@ fun KPIScreenContent(
     sheetRekap: List<RekapData>,
     sheetCombined: List<CombinedSheetData>,
     isLoading: Boolean,
-    isRefreshing: Boolean,
-    onRefresh: () -> Unit,
     onBack: () -> Unit,
     onNavigateToDetailPerawatan: () -> Unit,
     onNavigateToDetailDowntime: () -> Unit
 ) {
     var activeTooltip by remember { mutableStateOf<Pair<String, Int>?>(null) }
-
+    val scope = rememberCoroutineScope()
     Scaffold(
         containerColor = Color.Transparent,
         topBar = {
@@ -175,16 +141,15 @@ fun KPIScreenContent(
         }
     ) { innerPadding ->
         PullToRefreshBox(
-            isRefreshing = isRefreshing,
-            onRefresh = onRefresh,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .pointerInput(Unit) {
-                    detectTapGestures { activeTooltip = null }
-                }
+            isRefreshing = DataManager.isInitialLoading, // Mengambil langsung dari sumber pusat
+            onRefresh = {
+                scope.launch {
+                    DataManager.refreshAll {}
+                }// Tidak perlu variabel lokal, DataManager sudah menangani state-nya sendiri
+            },
+            modifier = Modifier.padding(innerPadding)
         ) {
-            if (isLoading && !isRefreshing) {
+            if (isLoading) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = SciFiCyan)
                 }
@@ -501,7 +466,16 @@ fun KwalitasPelayananTable(data: List<CombinedSheetData>) {
 fun KPIScreenPreview() {
     val sampleRekapData = listOf(RekapData("Jan", 85f, 80f), RekapData("Feb", 78f, 80f))
     val sampleCombinedData = listOf(CombinedSheetData("Jan", 450f, 500f, 300f, 250f, 40f, 10f))
+
     SiTekiVer01Theme {
-        KPIScreenContent(sheetRekap = sampleRekapData, sheetCombined = sampleCombinedData, isLoading = false, isRefreshing = false, onRefresh = {}, onBack = {}, onNavigateToDetailPerawatan = {}, onNavigateToDetailDowntime = {})
+        // Hapus 'isRefreshing = false' dan 'onRefresh = {}' karena sudah tidak ada di parameter fungsi
+        KPIScreenContent(
+            sheetRekap = sampleRekapData,
+            sheetCombined = sampleCombinedData,
+            isLoading = false,
+            onBack = {},
+            onNavigateToDetailPerawatan = {},
+            onNavigateToDetailDowntime = {}
+        )
     }
 }

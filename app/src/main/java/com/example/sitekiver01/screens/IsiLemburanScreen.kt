@@ -67,7 +67,7 @@ fun IsiLemburanScreen(
     var isLoadingRekap by remember { mutableStateOf(false) }
     var isRekapVisible by remember { mutableStateOf(false) }
 
-    val webAppUrl = "https://script.google.com/macros/s/AKfycbzt4A4mmIfd-PRv5j40SkOEtKRmXjM70MCS3axCB8WBEYc-V10z7ur_SWXlX5wkqriI/exec"
+    val webAppUrl = "https://script.google.com/macros/s/AKfycbyV_CWUooXy-ybC66fdIATWuq-7sa-p3MIamBkq5xqkmNRj2mo-M1aC4nyUCkkNoSEN/exec"
 
     // AMBIL DATA OTOMATIS BERDASARKAN KEY UNIT
     LaunchedEffect(Unit) {
@@ -418,7 +418,7 @@ fun IsiLemburanScreen(
                                 } else {
                                     isUploading = true
                                     scope.launch {
-                                        val success = kirimLemburan(
+                                        val (isSuccess, pesan) = kirimLemburan(
                                             webAppUrl = webAppUrl,
                                             tgl = tanggal,
                                             nama = UserSession.namaFull,
@@ -426,12 +426,15 @@ fun IsiLemburanScreen(
                                             jam = jam.toDoubleOrNull() ?: 0.0,
                                             isHariBesar = isHariBesar
                                         )
+
                                         isUploading = false
-                                        if (success) {
+
+                                        if (isSuccess) {
                                             Toast.makeText(context, "Data Berhasil Masuk!", Toast.LENGTH_SHORT).show()
                                             onBack()
                                         } else {
-                                            Toast.makeText(context, "Gagal Terhubung!", Toast.LENGTH_SHORT).show()
+                                            // Tampilkan pesan error spesifik dari server (contoh: "Error: Gaji Pokok 0...")
+                                            Toast.makeText(context, pesan, Toast.LENGTH_LONG).show()
                                         }
                                     }
                                 }
@@ -474,7 +477,7 @@ fun IsiLemburanScreen(
 }
 
 // FUNGSI PENGIRIM DATA POST KE GOOGLE SHEETS
-suspend fun kirimLemburan(webAppUrl: String, tgl: String, nama: String, role: String, jam: Double, isHariBesar: Boolean): Boolean {
+suspend fun kirimLemburan(webAppUrl: String, tgl: String, nama: String, role: String, jam: Double, isHariBesar: Boolean): Pair<Boolean, String> {
     return withContext(Dispatchers.IO) {
         try {
             val url = URL(webAppUrl)
@@ -492,10 +495,19 @@ suspend fun kirimLemburan(webAppUrl: String, tgl: String, nama: String, role: St
             }
 
             conn.outputStream.use { it.write(json.toString().toByteArray()) }
-            conn.inputStream.bufferedReader().use { it.readText() }
-            true
+
+            // BACA RESPONS SERVER
+            val response = conn.inputStream.bufferedReader().use { it.readText() }
+
+            // JIKA RESPONS ADALAH "Success", KEMBALIKAN TRUE
+            if (response.contains("Success")) {
+                Pair(true, "Success")
+            } else {
+                // JIKA RESPONS ADALAH "Error: ...", KEMBALIKAN FALSE + PESANNYA
+                Pair(false, response)
+            }
         } catch (e: Exception) {
-            false
+            Pair(false, "Error: Koneksi Gagal")
         }
     }
 }

@@ -40,6 +40,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.*
+import com.example.sitekiver01.DataManager
 
 // URL SCRIPT GOOGLE SHEETS
 const val SCRIPT_URL = "https://script.google.com/macros/s/AKfycbx4YbnLXFsnwDDV-Kso7Lx3Cu2R6tEYBkaEnRM_fnU-RBUoSWo-xZR9DIoHfzjwYd0/exec"
@@ -226,8 +227,17 @@ fun CekListrikScreen(
         ) { innerPadding ->
             PullToRefreshBox(
                 isRefreshing = isRefreshing,
-                onRefresh = { isRefreshing = true; scope.launch { fetchData() } },
-                modifier = Modifier.padding(innerPadding)
+                onRefresh = {
+                    // Kita gunakan scope agar proses berjalan di background
+                    // Jika layar ditutup, proses ini otomatis dibatalkan dengan aman
+                    scope.launch {
+                        isRefreshing = true
+                        DataManager.refreshAll {
+                            isRefreshing = false
+                        }
+                    }
+                },
+                modifier = Modifier.padding(innerPadding) // atau .fillMaxSize()
             ) {
                 Column(
                     modifier = Modifier

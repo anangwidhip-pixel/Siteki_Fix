@@ -23,6 +23,7 @@ import com.example.sitekiver01.OrbitronFontFamily
 import com.example.sitekiver01.UserSession
 import com.example.sitekiver01.components.*
 import com.example.sitekiver01.ui.theme.*
+import com.example.sitekiver01.APIConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -42,7 +43,6 @@ fun LoginScreen(onLoginSuccess: () -> Unit) {
     var isAuthenticating by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize().background(GlassBase)) {
-        // Efek background mesh grid bawaan SiTeki
         SciFiBackground()
 
         Column(
@@ -77,8 +77,6 @@ fun LoginScreen(onLoginSuccess: () -> Unit) {
                     modifier = Modifier.padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-
-                    // FIELD INPUT USERNAME
                     Column {
                         Text("ID USERNAME INTERFACES", fontSize = 10.sp, color = SciFiCyan, fontWeight = FontWeight.Bold, fontFamily = OrbitronFontFamily)
                         OutlinedTextField(
@@ -97,7 +95,6 @@ fun LoginScreen(onLoginSuccess: () -> Unit) {
                         )
                     }
 
-                    // FIELD INPUT PASSWORD
                     Column {
                         Text("SECURE KEYCODE PASSWORD", fontSize = 10.sp, color = SciFiCyan, fontWeight = FontWeight.Bold, fontFamily = OrbitronFontFamily)
                         OutlinedTextField(
@@ -131,7 +128,6 @@ fun LoginScreen(onLoginSuccess: () -> Unit) {
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // TOMBOL LOGIN INITIALIZATION
             Button(
                 onClick = {
                     if (usernameInput.isEmpty() || passwordInput.isEmpty()) {
@@ -144,20 +140,16 @@ fun LoginScreen(onLoginSuccess: () -> Unit) {
 
                             if (loginResult != null && loginResult.optString("status") == "success") {
                                 try {
-                                    // REVISI PENYELAMAT: Gunakan optJSONObject agar anti-crash jika properti null
                                     val profile = loginResult.optJSONObject("profile")
 
                                     if (profile != null) {
-                                        // Amankan data ke Session Manager Lokal Android
                                         UserSession.updateSession(
                                             user = profile.optString("username", usernameInput),
                                             nama = profile.optString("nama", "Karyawan Raja Besi"),
                                             userRole = profile.optString("role", "Operator")
-                                        ) // Menangkap: Admin, Teknik, dll.
+                                        )
 
                                         Toast.makeText(context, "Akses Diberikan: ${UserSession.namaFull}", Toast.LENGTH_SHORT).show()
-
-                                        // Trigger callback untuk masuk ke halaman Dashboard Utama
                                         onLoginSuccess()
                                     } else {
                                         Toast.makeText(context, "Data profil tidak ditemukan dari server!", Toast.LENGTH_SHORT).show()
@@ -167,7 +159,6 @@ fun LoginScreen(onLoginSuccess: () -> Unit) {
                                     Toast.makeText(context, "Format Data Profil Rusak!", Toast.LENGTH_SHORT).show()
                                 }
                             } else {
-                                // Jika loginResult null atau status != success
                                 val errorMsg = loginResult?.optString("message") ?: "Terminal Gagal Terhubung ke Server!"
                                 Toast.makeText(context, errorMsg, Toast.LENGTH_SHORT).show()
                             }
@@ -194,15 +185,10 @@ fun LoginScreen(onLoginSuccess: () -> Unit) {
     }
 }
 
-/**
- * Engine Koneksi HTTP untuk Verifikasi Kredensial ke Google Apps Script
- */
 private suspend fun melakukanProsesLogin(user: String, pass: String): JSONObject? {
     return withContext(Dispatchers.IO) {
         try {
-            // REVISI LANGSUNG: Tempel URL Web App Apps Script Anda di sini agar tidak memanggil variabel luar
-            val urlUtama = "https://script.google.com/macros/s/AKfycbzzdAkBlB9PVR3aAtPmkuZ5OCO9Cz31S-zlGiQfPcPsUkhTfjsHQt6gasEO4qNvSFU/exec"
-
+            val urlUtama = APIConfig.LOGIN_URL
             val urlString = "$urlUtama?action=login" +
                     "&username=${URLEncoder.encode(user, "UTF-8")}" +
                     "&password=${URLEncoder.encode(pass, "UTF-8")}"
@@ -210,7 +196,6 @@ private suspend fun melakukanProsesLogin(user: String, pass: String): JSONObject
             val response = URL(urlString).readText().trim()
             JSONObject(response)
         } catch (e: Exception) {
-            // Menggunakan fungsi bawaan standar Kotlin, dijamin 100% bebas error 'Unresolved reference'
             println("SiTekiLoginError: Gagal menembak server: ${e.message}")
             null
         }

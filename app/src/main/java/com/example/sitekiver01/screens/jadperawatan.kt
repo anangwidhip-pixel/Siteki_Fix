@@ -25,6 +25,8 @@ import androidx.compose.ui.unit.sp
 import com.example.sitekiver01.ui.theme.*
 import com.example.sitekiver01.OrbitronFontFamily
 import com.example.sitekiver01.components.*
+import com.example.sitekiver01.DataManager
+import com.example.sitekiver01.APIConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -47,16 +49,32 @@ fun JadPerawatanScreen(
     onNavigateToIsiPerawatan: (String, String, String) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
-    val scope = rememberCoroutineScope()
     val calendar = Calendar.getInstance()
-
     var selectedMonth by remember { mutableIntStateOf(calendar.get(Calendar.MONTH)) }
     var selectedYear by remember { mutableIntStateOf(calendar.get(Calendar.YEAR)) }
-    var actualRecords by remember { mutableStateOf<List<ActualRecord>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
     var expandedMonth by remember { mutableStateOf(false) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
+    val errorMessage by remember { mutableStateOf<String?>(null) }
 
+    // 1. Ambil data mentah dari DataManager
+    val jsonArray = DataManager.perawatanData
+    val isLoading = DataManager.isInitialLoading
+    val actualRecords by remember(jsonArray) {
+        derivedStateOf {
+            val list = mutableListOf<ActualRecord>()
+            jsonArray?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    list.add(ActualRecord(
+                        obj.optString("nama_mesin"),
+                        obj.optString("tanggal"),
+                        obj.optString("jenis_perawatan"),
+                        obj.optString("jenis")
+                    ))
+                }
+            }
+            list
+        }
+    }
     val months = listOf("Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember")
 
     val order = listOf(
@@ -74,55 +92,12 @@ fun JadPerawatanScreen(
         "Verloop G", "Potong Bahan A", "Potong Spiral", "Genset 01", "Line 10", "Line 11", "Line 12"
     )
 
-    val fetchData = suspend {
-        isLoading = true
-        errorMessage = null
-        withContext(Dispatchers.IO) {
-            try {
-                val url = URL("https://script.google.com/macros/s/AKfycbwQ7ocBNsl4x5-rGLrSyvkyluhSRl3B_LvmkA3cFuvuL9pBbVAOUI3i_Vu6jwfkfOA/exec?action=getPerawatan")
-                val connection = url.openConnection() as HttpURLConnection
-                connection.requestMethod = "GET"
-                connection.connectTimeout = 15000
-                connection.readTimeout = 15000
-                connection.instanceFollowRedirects = true
-
-                val responseCode = connection.responseCode
-                if (responseCode == HttpURLConnection.HTTP_OK) {
-                    val response = connection.inputStream.bufferedReader().use { it.readText() }
-                    val jsonArray = JSONArray(response)
-                    val list = mutableListOf<ActualRecord>()
-                    for (i in 0 until jsonArray.length()) {
-                        val obj = jsonArray.getJSONObject(i)
-                        list.add(ActualRecord(
-                            nama_mesin = obj.optString("nama_mesin"),
-                            tanggal = obj.optString("tanggal"),
-                            jenis_perawatan = obj.optString("jenis_perawatan"),
-                            jenis = obj.optString("jenis")
-                        ))
-                    }
-                    actualRecords = list
-                } else {
-                    errorMessage = "Server Error: $responseCode"
-                }
-            } catch (e: Exception) {
-                Log.e("JadPerawatan", "Error: ${e.message}")
-                errorMessage = "Gagal memuat data: ${e.message}"
-            } finally {
-                isLoading = false
-            }
-        }
-    }
-
-    LaunchedEffect(Unit) { fetchData() }
-
     val machinesWithJenis = order.map { name ->
         val item = actualRecords.find { it.nama_mesin == name }
         (item?.jenis ?: "UMUM") to name
     }
 
     Box(modifier = Modifier.fillMaxSize().background(GlassBase)) {
-
-        // PONDASI UTAMA: Background Mesh Grid Animasi Global
         SciFiBackground()
 
         JadPerawatanContent(
@@ -140,7 +115,6 @@ fun JadPerawatanScreen(
             onMonthSelect = { index ->
                 selectedMonth = index
                 expandedMonth = false
-                scope.launch { fetchData() }
             },
             onMachineClick = { machine ->
                 val url = getPerawatanUrl(machine.first)
@@ -206,7 +180,6 @@ fun JadPerawatanContent(
             Spacer(Modifier.height(12.dp))
             Text("PENCARIAN DATA METRIC", color = SciFiCyan, fontWeight = FontWeight.Bold, fontSize = 14.sp, fontFamily = OrbitronFontFamily)
 
-            // PANEL FILTER BULAN DAN TAHUN (GLASSMORPHIC)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
@@ -269,10 +242,9 @@ fun JadPerawatanContent(
 
             Spacer(Modifier.height(4.dp))
 
-            // LEGENDA INDIKATOR PLAN & ACTUAL
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                LegendItem(Color(0xFF10B981), "Plan (M)") // SciFiStatusM Green
-                LegendItem(Color(0xFF2563EB), "Plan (B)") // SciFiBlue
+                LegendItem(Color(0xFF10B981), "Plan (M)")
+                LegendItem(Color(0xFF2563EB), "Plan (B)")
                 Text("✓ Actual", color = Color(0xFF10B981), fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = OrbitronFontFamily)
             }
 
@@ -295,14 +267,13 @@ fun JadPerawatanContent(
                 }
             }
 
-            // STRUKTUR UTAMA TABEL JADWAL (GLASSMORPHIC BOX)
             Surface(
                 modifier = modifier.weight(1f).fillMaxWidth(),
                 color = SciFiGlass,
                 border = BorderStroke(1.dp, Brush.verticalGradient(listOf(SciFiBorderLight, Color.Transparent))),
                 shape = RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp, topEnd = 12.dp)
             ) {
-                if (isLoading) {
+                if (isLoading && actualRecords.isEmpty()) {
                     Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = SciFiCyan) }
                 } else if (errorMessage != null) {
                     Box(Modifier.fillMaxSize().padding(16.dp), Alignment.Center) {
@@ -347,7 +318,6 @@ fun MaintenanceStickyTable(
     val dataRowHeight = 40.dp
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // HEADER ROW 1 (Dates / Hari)
         Row(modifier = Modifier.fillMaxWidth().background(SciFiCyan.copy(alpha = 0.08f))) {
             Box(
                 modifier = Modifier
@@ -368,8 +338,8 @@ fun MaintenanceStickyTable(
 
                     val bgColor = when {
                         isToday -> SciFiCyan.copy(alpha = 0.35f)
-                        isSun || isHoliday -> Color(0xFFC23B22).copy(alpha = 0.4f) // SciFiHoliday Red
-                        isSat -> Color(0xFFD97706).copy(alpha = 0.4f) // SciFiSaturday Amber
+                        isSun || isHoliday -> Color(0xFFC23B22).copy(alpha = 0.4f)
+                        isSat -> Color(0xFFD97706).copy(alpha = 0.4f)
                         else -> Color.Transparent
                     }
                     val textColor = Color.White
@@ -391,7 +361,6 @@ fun MaintenanceStickyTable(
             }
         }
 
-        // HEADER ROW 2 (P / A Plan & Actual Channels)
         Row(modifier = Modifier.fillMaxWidth().background(SciFiCyan.copy(alpha = 0.03f))) {
             Box(
                 modifier = Modifier
@@ -414,7 +383,6 @@ fun MaintenanceStickyTable(
             }
         }
 
-        // BODY ROWS (Daftar Mesin Dinamis)
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             itemsIndexed(machines) { index, machine ->
                 val rowBgColor = if (index % 2 != 0) Color.White.copy(alpha = 0.01f) else Color.Transparent
@@ -446,8 +414,8 @@ fun MaintenanceStickyTable(
                             }
 
                             val pBgColor = when (status) {
-                                "M" -> Color(0xFF10B981) // SciFiStatusM
-                                "B" -> Color(0xFF2563EB) // SciFiBlue
+                                "M" -> Color(0xFF10B981)
+                                "B" -> Color(0xFF2563EB)
                                 else -> Color.Transparent
                             }
 
@@ -626,7 +594,6 @@ fun getDayNameShort(day: Int, month: Int, year: Int): String {
 
 fun isSunday(day: Int, month: Int, year: Int): Boolean = Calendar.getInstance().apply { set(year, month, day) }.get(Calendar.DAY_OF_WEEK) == Calendar.SUNDAY
 
-// PERBAIKAN BUG: Mengubah rujukan yang salah dari Calendar.SUNDAY menjadi Calendar.SATURDAY
 fun isSaturday(day: Int, month: Int, year: Int): Boolean = Calendar.getInstance().apply { set(year, month, day) }.get(Calendar.DAY_OF_WEEK) == Calendar.SATURDAY
 
 fun isIndonesianHoliday(day: Int, month: Int, year: Int): Boolean {

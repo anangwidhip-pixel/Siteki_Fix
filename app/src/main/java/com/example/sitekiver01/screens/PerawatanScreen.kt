@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.example.sitekiver01.ui.theme.*
 import com.example.sitekiver01.OrbitronFontFamily
 import com.example.sitekiver01.components.*
+import com.example.sitekiver01.DataManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,12 +66,10 @@ fun PerawatanScreen(
     onNavigateToDetail: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
-    val calendar = Calendar.getInstance()
-
-    var actualRecords by remember { mutableStateOf<List<ActualRecord>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
     var isRefreshing by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    val perawatanData = DataManager.perawatanData
+    val isLoading = DataManager.isInitialLoading
 
     val order = listOf(
         "Mobile Crane B", "Truck Dump DT39", "Truck Trailler H1983HG", "Mobile Crane C",
@@ -87,43 +86,26 @@ fun PerawatanScreen(
         "Verloop G", "Potong Bahan A", "Potong Spiral", "Genset 01", "Line 10", "Line 11", "Line 12"
     )
 
-    val fetchData = suspend {
-        if (!isRefreshing) isLoading = true
-        errorMessage = null
-        withContext(Dispatchers.IO) {
-            try {
-                val url = URL("https://script.google.com/macros/s/AKfycbwQ7ocBNsl4x5-rGLrSyvkyluhSRl3B_LvmkA3cFuvuL9pBbVAOUI3i_Vu6jwfkfOA/exec?action=getPerawatan")
-                val connection = url.openConnection() as HttpURLConnection
-                connection.requestMethod = "GET"
-                connection.connectTimeout = 15000
-                connection.readTimeout = 15000
+    // Sync with DataManager
 
-                if (connection.responseCode == HttpURLConnection.HTTP_OK) {
-                    val response = connection.inputStream.bufferedReader().use { it.readText() }
-                    val jsonArray = JSONArray(response)
-                    val list = mutableListOf<ActualRecord>()
-                    for (i in 0 until jsonArray.length()) {
-                        val obj = jsonArray.getJSONObject(i)
-                        list.add(ActualRecord(
-                            nama_mesin = obj.optString("nama_mesin"),
-                            tanggal = obj.optString("tanggal"),
-                            jenis_perawatan = obj.optString("jenis_perawatan"),
-                            jenis = obj.optString("jenis")
-                        ))
-                    }
-                    actualRecords = list
+// Gunakan remember untuk memproses data dari DataManager
+    val actualRecords by remember(perawatanData) {
+        derivedStateOf {
+            val list = mutableListOf<ActualRecord>()
+            perawatanData?.let { data ->
+                for (i in 0 until data.length()) {
+                    val obj = data.getJSONObject(i)
+                    list.add(ActualRecord(
+                        nama_mesin = obj.optString("nama_mesin"),
+                        tanggal = obj.optString("tanggal"),
+                        jenis_perawatan = obj.optString("jenis_perawatan"),
+                        jenis = obj.optString("jenis")
+                    ))
                 }
-            } catch (e: Exception) {
-                Log.e("PerawatanScreen", "Error: ${e.message}")
-                errorMessage = "Gagal memuat data: ${e.message}"
-            } finally {
-                isLoading = false
-                isRefreshing = false
             }
+            list
         }
     }
-
-    LaunchedEffect(Unit) { fetchData() }
 
     val machinesWithJenis = order.map { name ->
         val item = actualRecords.find { it.nama_mesin.trim().equals(name.trim(), ignoreCase = true) }
@@ -131,8 +113,6 @@ fun PerawatanScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize().background(GlassBase)) {
-
-        // PONDASI UTAMA: Background Mesh Grid Animasi Global
         SciFiBackground()
 
         Scaffold(
@@ -164,13 +144,15 @@ fun PerawatanScreen(
             }
         ) { padding ->
             PullToRefreshBox(
-                isRefreshing = isRefreshing,
-                onRefresh = { isRefreshing = true; scope.launch { fetchData() } },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
+                isRefreshing = DataManager.isInitialLoading,
+                onRefresh = {
+                    scope.launch {
+                        DataManager.refreshAll {}
+                    }
+                },
+                modifier = Modifier.padding(padding)
             ) {
-                if (isLoading && !isRefreshing) {
+                if (isLoading && actualRecords.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = SciFiCyan)
                     }
@@ -192,7 +174,6 @@ fun PerawatanContent(
     actualRecords: List<ActualRecord>,
     onCellClick: (String, String, String) -> Unit
 ) {
-    // PERBAIKAN LOCALE WARNING: Membungkus Date Formatter ke dalam remember
     val todayKey = remember {
         val todayCal = Calendar.getInstance()
         String.format(Locale.US, "%02d/%02d/%d",
@@ -202,7 +183,6 @@ fun PerawatanContent(
     val currentMonth = remember { Calendar.getInstance().get(Calendar.MONTH) }
     val currentYear = remember { Calendar.getInstance().get(Calendar.YEAR) }
 
-    // ==================== PERLU DIRAWAT HARI INI ====================
     val todayTasks = remember(machinesList, actualRecords, todayKey) {
         machinesList.filter { machine ->
             val status = getMaintenanceStatus(machine.second, currentDay, currentMonth, currentYear)
@@ -216,7 +196,6 @@ fun PerawatanContent(
         }
     }
 
-    // ==================== TERLEWAT (1 Minggu Terakhir) ====================
     val overdueTasks = remember(machinesList, actualRecords, todayTasks) {
         machinesList.filter { machine ->
             if (todayTasks.any { it.second.trim().equals(machine.second.trim(), ignoreCase = true) }) return@filter false
@@ -249,12 +228,11 @@ fun PerawatanContent(
     ) {
         item { Spacer(Modifier.height(8.dp)) }
 
-        // SECTION 1: PERLU DIRAWAT HARI INI
         item {
             CollapsibleSection(
                 title = "PERLU DIRAWAT HARI INI",
                 icon = Icons.Default.CheckCircle,
-                color = Color(0xFF10B981), // SciFiStatusM Green
+                color = Color(0xFF10B981),
                 count = todayTasks.size
             ) {
                 Column(
@@ -280,12 +258,11 @@ fun PerawatanContent(
             }
         }
 
-        // SECTION 2: TERLEWAT (1 MINGGU)
         item {
             CollapsibleSection(
                 title = "TERLEWAT (1 MINGGU)",
                 icon = Icons.Default.Error,
-                color = Color(0xFFC23B22), // SciFiHoliday Red
+                color = Color(0xFFC23B22),
                 count = overdueTasks.size
             ) {
                 Column(
@@ -323,7 +300,7 @@ fun CollapsibleSection(
     count: Int,
     content: @Composable () -> Unit
 ) {
-    var expanded by remember { mutableStateOf(true) } // Di-default true agar data langsung HUD terlihat
+    var expanded by remember { mutableStateOf(true) }
 
     Column(
         modifier = Modifier
@@ -418,7 +395,6 @@ fun MaintenanceCard(
 
     if (finalStatus.isEmpty() || finalDateKey == null) return
 
-    // PANEL KARTU KACA (Glassmorphic Outer Surface)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
@@ -463,7 +439,6 @@ fun MaintenanceCard(
 
             Spacer(Modifier.height(14.dp))
 
-            // BUTTON SUBMIT PERAWATAN (CORE REACTOR GLOW)
             Button(
                 onClick = {
                     onCellClick(machine.second, finalDateKey, finalStatus)

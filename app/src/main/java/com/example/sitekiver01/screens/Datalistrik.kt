@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -24,15 +25,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.sitekiver01.DataManager
 import com.example.sitekiver01.ui.theme.*
 import com.example.sitekiver01.OrbitronFontFamily
 import com.example.sitekiver01.components.*
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URL
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.*
@@ -60,7 +58,8 @@ fun getNamaBulanLengkap(dateString: String): String {
 @Composable
 fun DataListrikScreen(
     onBack: () -> Unit,
-    onEditData: (JSONObject) -> Unit
+    onEditData: (JSONObject) -> Unit,
+    parseJsonToJSONObjectList: (String) -> List<JSONObject>
 ) {
     val scope = rememberCoroutineScope()
     val localeId = remember { Locale("id", "ID") }
@@ -78,56 +77,79 @@ fun DataListrikScreen(
     var isLoading by remember { mutableStateOf(false) }
     var showBulanDropdown by remember { mutableStateOf(false) }
     var showDateRangePicker by remember { mutableStateOf(false) }
+    var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val dateRangePickerState = rememberDateRangePickerState()
+    val context = LocalContext.current
+    // 1. Data dari DataManager
+    val rawData = DataManager.listrikData
 
-    val fetchData = suspend {
-        isLoading = true
-        withContext(Dispatchers.IO) {
+
+    // 2. Filter Logic (Terpusat)
+    val fetchData = {
+        scope.launch {
+            isLoading = true
             try {
+                // 1. Persiapan URL
+                // Catatan: Jika 'tanggalRangeText' berisi "...", artinya kita hanya memfilter berdasarkan Bulan
                 val filterBulan = if (tanggalRangeText.contains("...")) "$selectedBulan $currentYear" else ""
 
-                val encodedBulan = URLEncoder.encode(filterBulan, "UTF-8")
-                val encodedTglAwal = URLEncoder.encode(tglAwalRaw, "UTF-8")
-                val encodedTglAkhir = URLEncoder.encode(tglAkhirRaw, "UTF-8")
+                val url = "$SCRIPT_URL?action=getData&bulan=${URLEncoder.encode(filterBulan, "UTF-8")}&tglAwal=${URLEncoder.encode(tglAwalRaw, "UTF-8")}&tglAkhir=${URLEncoder.encode(tglAkhirRaw, "UTF-8")}"
 
-                val urlString = "$SCRIPT_URL?action=getData&bulan=$encodedBulan&tglAwal=$encodedTglAwal&tglAkhir=$encodedTglAkhir"
+                // 2. Fetch data via DataManager
+                DataManager.fetchListrikData(url)
 
-                val response = URL(urlString).readText()
-                val jsonArray = JSONArray(response)
+                // 3. Filter Lokal (Filter Tanggal yang Anda minta tetap dijaga)
                 val list = mutableListOf<JSONObject>()
-
                 val sdf = SimpleDateFormat("dd/MM/yyyy", localeId)
+
+                // Konversi string input ke Date untuk perbandingan
                 val startLimit = if (tglAwalRaw.isNotEmpty()) try { sdf.parse(tglAwalRaw) } catch(e: Exception) { null } else null
                 val endLimit = if (tglAkhirRaw.isNotEmpty()) try { sdf.parse(tglAkhirRaw) } catch(e: Exception) { null } else null
 
-                for (i in 0 until jsonArray.length()) {
-                    val obj = jsonArray.getJSONObject(i)
-                    if (startLimit != null && endLimit != null) {
+                DataManager.listrikData?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.getJSONObject(i)
+
+                        // Filter Tanggal Lokal (Tetap dipertahankan)
                         val itemDateStr = obj.optString("tanggal")
                         val itemDate = try { sdf.parse(itemDateStr) } catch(e: Exception) { null }
-                        if (itemDate != null && (itemDate.before(startLimit) || itemDate.after(endLimit))) {
-                            continue
+
+                        if (startLimit != null && endLimit != null && itemDate != null) {
+                            if (itemDate.before(startLimit) || itemDate.after(endLimit)) {
+                                continue // Lewati jika di luar rentang tanggal
+                            }
                         }
+
+                        // Tambahkan ke list jika lolos
+                        list.add(obj)
                     }
-                    list.add(obj)
                 }
+                // Update dataList untuk UI
                 dataList = list
+                if (list.isEmpty()) errorMessage = "Tidak ada data untuk periode ini."
             } catch (e: Exception) {
-                Log.e("DataListrik", "Error fetching data: ${e.message}", e)
+                Log.e("DataListrik", "Error: ${e.message}")
+                errorMessage = "Gagal mengambil data. Periksa koneksi Anda."
                 dataList = emptyList()
             }
+            isLoading = false
         }
-        isLoading = false
     }
 
-    LaunchedEffect(Unit) { fetchData() }
+    LaunchedEffect(Unit) {
+        val cachedData = CacheManager.getListrikData(context)
+        if (cachedData != null) {
+            // Tampilkan ke UI secara instan
+            dataList = parseJsonToJSONObjectList(cachedData)
+        }
+        fetchData() // Tetap ambil data terbaru dari server
+    }
 
     Box(modifier = Modifier.fillMaxSize().background(GlassBase)) {
-
-        // PONDASI UTAMA: Background Mesh Grid Animasi Global
         SciFiBackground()
 
+        // --- MODAL DIALOGS ---
         if (showDateRangePicker) {
             DateRangePickerModalDataListrik(
                 state = dateRangePickerState,
@@ -141,43 +163,48 @@ fun DataListrikScreen(
                         tglAwalRaw = sdf.format(Date(start))
                         tglAkhirRaw = sdf.format(Date(end))
                         tanggalRangeText = "${sdfDisplay.format(Date(start))} - ${sdfDisplay.format(Date(end))}"
-                        showDateRangePicker = false
-                        scope.launch { fetchData() }
                     }
+                    showDateRangePicker = false
                 }
             )
         }
 
-        val bulanOptions = listOf("Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember")
-
         if (showBulanDropdown) {
             SingleSelectDialogDataListrik(
                 title = "Pilih Bulan",
-                options = bulanOptions,
+                options = listOf("Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"),
                 selectedOption = selectedBulan,
                 onDismiss = { showBulanDropdown = false },
                 onSave = { selected ->
+                    // --- LOGIKA LAMA ANDA TETAP ADA ---
                     selectedBulan = selected
                     tanggalRangeText = "Tanggal..."
                     tglAwalRaw = ""
                     tglAkhirRaw = ""
                     showBulanDropdown = false
-                    scope.launch { fetchData() }
+
+                    // --- TAMBAHAN: Pemicu Data Baru ---
+                    // Dengan memanggil fetchData() di sini, saat user klik "Simpan",
+                    // data otomatis ter-update sesuai bulan yang baru dipilih.
+                    fetchData()
                 }
             )
         }
 
+        // --- KONTEN UTAMA ---
         DataListrikScreenContent(
             selectedBulan = selectedBulan,
             tanggalRangeText = tanggalRangeText,
-            dataList = dataList,
+            dataList = dataList, // Pakai filteredList yang reaktif
+            errorMessage = errorMessage, // <--- TAMBAHKAN INI
             isLoading = isLoading,
             onBack = onBack,
             onEditData = onEditData,
-            onBulanClick = { showBulanDropdown = true },
-            onTanggalClick = { showDateRangePicker = true },
-            onSearchClick = { scope.launch { fetchData() } }
+            onBulanClick = { showBulanDropdown = true }, // Ini harus membuka dropdown
+            onTanggalClick = { showDateRangePicker = true }, // Ini harus membuka date picker
+            onSearchClick = { fetchData() }
         )
+
     }
 }
 
@@ -345,6 +372,7 @@ fun DataListrikScreenContent(
     selectedBulan: String,
     tanggalRangeText: String,
     dataList: List<JSONObject>,
+    errorMessage: String?,
     isLoading: Boolean,
     onBack: () -> Unit,
     onEditData: (JSONObject) -> Unit,
@@ -465,6 +493,7 @@ fun DataListrikScreenContent(
                 modifier = Modifier.weight(1f),
                 data = dataList,
                 isLoading = isLoading,
+                errorMessage = errorMessage, // <--- TAMBAHKAN INI
                 onRowClick = { showEditDialog = it }
             )
             Spacer(Modifier.height(20.dp))
@@ -538,6 +567,7 @@ private fun SearchInputFieldDataListrik(
 fun TableDataDataListrik(
     modifier: Modifier = Modifier,
     data: List<JSONObject>,
+    errorMessage: String?,
     isLoading: Boolean,
     onRowClick: (JSONObject) -> Unit
 ) {
@@ -557,31 +587,30 @@ fun TableDataDataListrik(
                 TableCellLocal("Kesimpulan", weight = 1.5f, isHeader = true)
             }
 
-            if (isLoading) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = SciFiCyan)
-                }
-            } else if (data.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Tidak ada data", color = SciFiTextMuted, fontSize = 14.sp)
-                }
-            } else {
-                LazyColumn(modifier = Modifier.fillMaxSize()) {
-                    itemsIndexed(data) { index, item ->
-                        val bgColor = if (index % 2 != 0) Color.White.copy(alpha = 0.01f) else Color.Transparent
-                        Row(modifier = Modifier
-                            .fillMaxWidth()
-                            .background(bgColor)
-                            .clickable { onRowClick(item) }
-                        ) {
-                            TableCellLocal(item.optString("tanggal"), weight = 1.2f)
-                            TableCellLocal(item.optString("jam"), weight = 1f)
-                            TableCellLocal(item.optString("kwh"), weight = 1f)
-                            TableCellLocal(item.optString("kvar"), weight = 1f)
-                            TableCellLocal(item.optString("selisih"), weight = 1f)
-                            TableCellLocal(item.optString("kesimpulan"), weight = 1.5f)
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                when {
+                    isLoading -> CircularProgressIndicator(color = SciFiCyan)
+                    errorMessage != null -> {
+                        Text(text = errorMessage, color = Color.Red, fontSize = 14.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(16.dp))
+                    }
+                    data.isEmpty() -> {
+                        Text("Tidak ada data untuk periode ini", color = SciFiTextMuted, fontSize = 14.sp)
+                    }
+                    else -> {
+                        LazyColumn(modifier = Modifier.fillMaxSize()) {
+                            itemsIndexed(data) { index, item ->
+                                val bgColor = if (index % 2 != 0) Color.White.copy(alpha = 0.01f) else Color.Transparent
+                                Row(modifier = Modifier.fillMaxWidth().background(bgColor).clickable { onRowClick(item) }) {
+                                    TableCellLocal(item.optString("tanggal"), weight = 1.2f)
+                                    TableCellLocal(item.optString("jam"), weight = 1f)
+                                    TableCellLocal(item.optString("kwh"), weight = 1f)
+                                    TableCellLocal(item.optString("kvar"), weight = 1f)
+                                    TableCellLocal(item.optString("selisih"), weight = 1f)
+                                    TableCellLocal(item.optString("kesimpulan"), weight = 1.5f)
+                                }
+                                HorizontalDivider(color = SciFiBorderLight.copy(alpha = 0.3f))
+                            }
                         }
-                        HorizontalDivider(color = SciFiBorderLight.copy(alpha = 0.3f))
                     }
                 }
             }
